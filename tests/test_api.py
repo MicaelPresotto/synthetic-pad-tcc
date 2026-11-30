@@ -61,3 +61,9 @@ def test_an_upload_over_the_limit_is_rejected(
 @pytest.mark.parametrize("path", ["/attacks/1", "/attacks/1/image"])
 def test_an_unknown_attack_is_not_found(client: TestClient, path: str) -> None:
     assert client.get(path).status_code == 404
+
+
+@pytest.mark.parametrize("path", ["/health", "/openapi.json", "/attacks/1"])
+def test_every_response_carries_the_security_headers(client: TestClient, path: str) -> None:
+    headers = client.get(path).headers
+    assert all(headers[name] == value for name, value in api.SECURITY_HEADERS.items())

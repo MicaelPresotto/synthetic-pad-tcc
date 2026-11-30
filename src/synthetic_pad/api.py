@@ -4,6 +4,7 @@ every attack it produced in SQLite."""
 import json
 import os
 import sqlite3
+from collections.abc import Awaitable, Callable
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
@@ -11,7 +12,7 @@ from typing import Annotated
 
 import cv2
 import numpy as np
-from fastapi import FastAPI, File, HTTPException, Response, UploadFile, status
+from fastapi import FastAPI, File, HTTPException, Request, Response, UploadFile, status
 
 from synthetic_pad.domain import RgbImage, content_digest
 from synthetic_pad.generators.moire import MoireRecaptureGenerator
@@ -38,9 +39,22 @@ SELECT_RECORD = (
     "SELECT id, created_at, input_digest, width, height, generator FROM attacks WHERE id = ?"
 )
 SELECT_IMAGE = "SELECT image FROM attacks WHERE id = ?"
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Resource-Policy": "same-origin",
+}
 
 app = FastAPI(title="synthetic-pad")
 generator = MoireRecaptureGenerator()
+
+
+@app.middleware("http")
+async def add_security_headers(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    response = await call_next(request)
+    response.headers.update(SECURITY_HEADERS)
+    return response
 
 
 def open_database() -> sqlite3.Connection:
