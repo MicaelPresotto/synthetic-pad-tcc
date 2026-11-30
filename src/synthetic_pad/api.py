@@ -124,6 +124,10 @@ def read_attack(attack_id: int) -> dict[str, object]:
     return record(find_attack(SELECT_RECORD, attack_id))
 
 
-@app.get("/attacks/{attack_id}/image", response_class=Response)
+@app.get(
+    "/attacks/{attack_id}/image",
+    response_class=Response,
+    responses={status.HTTP_200_OK: {"content": {PNG: {}}}},
+)
 def read_attack_image(attack_id: int) -> Response:
     return Response(find_attack(SELECT_IMAGE, attack_id)["image"], media_type=PNG)

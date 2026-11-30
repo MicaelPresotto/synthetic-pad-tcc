@@ -67,3 +67,8 @@ def test_an_unknown_attack_is_not_found(client: TestClient, path: str) -> None:
 def test_every_response_carries_the_security_headers(client: TestClient, path: str) -> None:
     headers = client.get(path).headers
     assert all(headers[name] == value for name, value in api.SECURITY_HEADERS.items())
+
+
+def test_the_openapi_description_declares_the_image_route_as_png(client: TestClient) -> None:
+    route = client.get("/openapi.json").json()["paths"]["/attacks/{attack_id}/image"]
+    assert list(route["get"]["responses"]["200"]["content"]) == [api.PNG]
