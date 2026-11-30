@@ -11,6 +11,13 @@ keywords = ["biometrics", "face-anti-spoofing", "presentation-attack-detection",
 dependencies = [
     "numpy>=2.0",
     "opencv-python>=4.10",
+    "fastapi>=0.115",
+    "python-multipart>=0.0.18",
+    "uvicorn>=0.32",
+]
+
+[dependency-groups]
+research = [
     "pillow>=10.0",
     "scikit-learn>=1.5",
     "matplotlib>=3.9",
@@ -21,15 +28,17 @@ dependencies = [
     "scipy>=1.13",
     "scikit-image>=0.24",
 ]
-
-[dependency-groups]
 dev = [
     "ruff>=0.9",
     "mypy>=1.14",
     "pytest>=8.3",
     "pytest-cov>=6.0",
     "pre-commit>=4.0",
+    "httpx>=0.28",
 ]
+
+[tool.uv]
+default-groups = ["dev", "research"]
 
 [project.urls]
 Repository = "https://github.com/MicaelPresotto/synthetic-pad-tcc"
