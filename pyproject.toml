@@ -88,6 +88,7 @@ warn_unreachable = true
 disallow_untyped_defs = true
 no_implicit_reexport = true
 untyped_calls_exclude = ["skimage"]
+mypy_path = "scripts"
 
 [[tool.mypy.overrides]]
 module = ["cv2.*", "face_alignment.*", "matplotlib.*", "scipy.*", "sklearn.*", "torchvision.*"]
@@ -97,6 +98,7 @@ ignore_missing_imports = true
 minversion = "8.0"
 testpaths = ["tests"]
 addopts = "-ra --strict-markers --strict-config --import-mode=importlib"
+pythonpath = ["scripts"]
 filterwarnings = ["error"]
 
 [tool.coverage.run]
