@@ -22,7 +22,7 @@ env:
 
 jobs:
   secrets:
-    name: Secret detection (gitleaks)
+    name: Secret scan (gitleaks)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
