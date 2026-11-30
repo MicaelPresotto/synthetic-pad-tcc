@@ -464,7 +464,9 @@ synthetic-pad/
 │   ├── calibration.py # image statistics that match generated attacks to real ones
 │   ├── depth.py       # pseudo-depth target maps of a depth-supervised judge
 │   ├── corpora.py     # MSU-MFSD and Replay-Mobile readers: partitions, attack species, face boxes
-│   └── frames.py      # face crops sampled from the corpus videos, and their partitions
+│   ├── frames.py      # face crops sampled from the corpus videos, and their partitions
+│   └── api.py         # HTTP service: upload an image, store and return its moiré attack
+├── Dockerfile         # the HTTP service image
 ├── scripts/           # command line tools: tuning, generation, training, the thesis assets
 ├── experiments/       # generator settings fitted to one corpus each
 ├── tests/             # mirrors src/
@@ -492,6 +494,29 @@ Dependencies are managed with [uv](https://docs.astral.sh/uv/) and pinned in
 uv sync                 # create the venv and install everything
 uv run pre-commit install
 ```
+
+The package itself needs only NumPy, OpenCV and the web stack. Everything the
+experiments add on top (PyTorch, Transformers, scikit-learn, matplotlib and the rest)
+is the `research` dependency group, which `uv sync` installs by default and the
+container leaves out.
+
+### The HTTP service
+
+`synthetic_pad.api` serves the display recapture generator over HTTP, built for the
+DevSecOps assignment of INE5429 (Computer Security, UFSC). `POST /attacks` takes an
+image upload, runs it through `MoireRecaptureGenerator` with its default settings and
+stores the attack in SQLite; `GET /attacks/{id}` returns the stored record and
+`GET /attacks/{id}/image` the attack as PNG. The detector is not served, since its
+weights were trained on licensed faces and never leave `results/`.
+
+```bash
+docker build -t synthetic-pad-api .
+docker run --rm -p 8000:8000 synthetic-pad-api
+curl -F image=@portrait.png localhost:8000/attacks
+```
+
+The container runs as an unprivileged user, keeps the database in `/data` and caps a
+decoded image at 16 megapixels; the API rejects uploads over 10 MiB.
 
 The gates, which are exactly what the pipeline runs:
 
