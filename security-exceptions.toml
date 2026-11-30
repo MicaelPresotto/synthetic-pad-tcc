@@ -1,0 +1,7 @@
+[[exception]]
+tool = "zap"
+rule = "100001"
+scope = "GET http://localhost:8000/attacks/*/image*"
+justification = "The route returns the stored attack as image/png by design, as its OpenAPI description and tests/test_api.py state. ZAP's API scan raises this alert for any type other than JSON, XML or YAML, so here it reports the documented behaviour, not a defect."
+residual_risk = "If the route ever answered with an unintended content type, this rule would no longer flag it there. X-Content-Type-Options: nosniff still keeps a browser from reinterpreting the body, and the API test still asserts image/png."
+review_by = 2027-03-01
