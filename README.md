@@ -533,9 +533,44 @@ push. It also runs `gitleaks`, which is the only check that can stop a secret
 
 `main` is protected: no direct pushes, every change lands through a pull request,
 and both workflows must be green to merge. **Health check** runs `ruff`,
-`mypy --strict` and `pytest`; **Security** runs `gitleaks` — over the pull request's commits on
-a PR, and over the whole history on a manual `gh workflow run security.yml`.
-Dependabot opens weekly dependency updates.
+`mypy --strict` and `pytest`. Dependabot opens weekly dependency updates.
+
+**Security** runs five scanners on every pull request and every push to `main`, each in
+its own job, each pinned to an exact version and each uploading its report as an
+artifact:
+
+| Category | Tool | What it reads |
+|---|---|---|
+| Secret detection | gitleaks | every commit of every branch |
+| Dependency audit (SCA) | pip-audit | every package in `uv.lock`, at its locked version |
+| Static analysis (SAST) | Bandit | `src/` and `scripts/` |
+| Infrastructure as code | Trivy `config` | the `Dockerfile` |
+| Dynamic analysis (DAST) | ZAP API scan | the running container, driven by its `/openapi.json` |
+
+The scanners only report; the last job, **Security gate**, decides
+(`scripts/security_gate.py`). It fails the run on
+
+- an operational failure: a scanner job that did not succeed, or a report that is
+  missing, unreadable or shows that nothing was scanned (gitleaks also has to log a
+  non-zero commit count and no error), so that a scanner that did not run never reads
+  as a clean result;
+- a finding at or above its tool's threshold that no exception covers: any secret, any
+  known vulnerability, a Bandit or Trivy finding of medium severity or more, a ZAP alert
+  of low risk or more;
+- an exception that is incomplete, covers every location or is past its review date.
+
+Exceptions live in `security-exceptions.toml`, one `[[exception]]` table each, with all
+six fields required:
+
+```toml
+[[exception]]
+tool = "zap"                                  # gitleaks, pip-audit, bandit, trivy or zap
+rule = "10021"                                # the tool's rule or advisory id
+scope = "GET http://localhost:8000/health"    # a glob over the finding's location
+justification = "why this finding is accepted here"
+residual_risk = "what an attacker can still do"
+review_by = 2027-03-01                        # the gate fails from the day after
+```
 
 ## Status
 

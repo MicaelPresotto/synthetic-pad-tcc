@@ -2,15 +2,27 @@ name: Security
 
 on:
   pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
-  pull-requests: read
+
+defaults:
+  run:
+    shell: bash
 
 concurrency:
   group: security-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+  TRIVY_IMAGE: aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+  ZAP_IMAGE: ghcr.io/zaproxy/zaproxy:2.17.1@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c
+  PIP_AUDIT: pip-audit==2.10.1
+  BANDIT: bandit==1.9.4
 
 jobs:
   secrets:
@@ -20,6 +32,129 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: gitleaks/gitleaks-action@v3
+      - name: Scan every commit of every branch
+        run: |
+          mkdir -p reports
+          docker run --rm --user "$(id -u)" --volume "$PWD:/repo" "$GITLEAKS_IMAGE" \
+            git /repo --redact --no-color --exit-code 0 \
+            --report-format json --report-path /repo/reports/gitleaks.json 2>&1 | tee reports/gitleaks.log
+          scanned=$(grep -oE '[0-9]+ commits scanned' reports/gitleaks.log | grep -oE '^[0-9]+' || echo 0)
+          echo "gitleaks scanned $scanned commits; the repository has $(git rev-list --all --count)"
+          test "$scanned" -gt 0
+          if grep -q 'ERR' reports/gitleaks.log; then exit 1; fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: secrets
+          path: reports/
+          if-no-files-found: error
+
+  sca:
+    name: Dependency audit (pip-audit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Audit every locked dependency, at its locked version
+        run: |
+          mkdir -p reports
+          uv export --frozen --all-groups --no-emit-project --format requirements-txt \
+            --output-file reports/requirements.txt
+          uvx "$PIP_AUDIT" --requirement reports/requirements.txt --disable-pip --no-deps \
+            --format json --output reports/pip-audit.json || test -s reports/pip-audit.json
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: sca
+          path: reports/
+          if-no-files-found: error
+
+  sast:
+    name: Static analysis (Bandit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Analyse the package and the scripts
+        run: |
+          mkdir -p reports
+          uvx "$BANDIT" --recursive src scripts --format json --output reports/bandit.json --exit-zero
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: sast
+          path: reports/
+          if-no-files-found: error
+
+  iac:
+    name: Infrastructure scan (Trivy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Scan the Dockerfile
+        run: |
+          mkdir -p reports
+          docker run --rm --user "$(id -u)" --volume "$PWD:/src" "$TRIVY_IMAGE" \
+            config --cache-dir /tmp/trivy --exit-code 0 --format json \
+            --output /src/reports/trivy-config.json /src
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: iac
+          path: reports/
+          if-no-files-found: error
+
+  dast:
+    name: Dynamic scan (ZAP)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and start the service
+        run: |
+          docker build --tag synthetic-pad-api .
+          docker run --detach --name api --publish 8000:8000 synthetic-pad-api
+          for attempt in $(seq 30); do curl --silent --fail localhost:8000/health && break; sleep 2; done
+          curl --silent --fail localhost:8000/health
+      - name: Store ten attacks, so that the scan reads real records
+        run: |
+          docker exec api python -c "import sys, cv2, numpy as np
+          ramp = np.tile(np.linspace(30, 220, 320).astype(np.uint8), (240, 1))
+          sys.stdout.buffer.write(cv2.imencode('.png', np.dstack([ramp] * 3))[1].tobytes())" > ramp.png
+          for attempt in $(seq 10); do
+            curl --silent --fail --form image=@ramp.png localhost:8000/attacks --output /dev/null
+          done
+      - name: Scan the running service from its OpenAPI description
+        run: |
+          mkdir -p reports
+          chmod 777 reports
+          docker run --rm --network host --volume "$PWD/reports:/zap/wrk:rw" "$ZAP_IMAGE" \
+            zap-api-scan.py -t http://localhost:8000/openapi.json -f openapi -J zap.json -r zap.html \
+            || [ $? -lt 3 ]
+      - name: Keep the service log, the evidence of every endpoint reached
+        if: always()
+        run: docker logs api > reports/api-access.log 2>&1
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: dast
+          path: reports/
+          if-no-files-found: error
+
+  gate:
+    name: Security gate
+    needs: [secrets, sca, sast, iac, dast]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          path: reports
+          merge-multiple: true
+      - name: Decide
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          python3 scripts/security_gate.py --reports reports \
+            --exceptions security-exceptions.toml --jobs "$NEEDS" | tee -a "$GITHUB_STEP_SUMMARY"
